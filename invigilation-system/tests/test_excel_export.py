@@ -31,7 +31,7 @@ def build(n_fac=12, slots=None, **opts):
     base = demo_request()
     rq = base.model_copy(update={
         "faculty": base.faculty[:n_fac],
-        "exams": [Exam(exam_id="FA4", name="FA-4", year="I", slots=slots or schedule_like_template())]})
+        "exams": [Exam(exam_id="FA4", name="FA-4", classes=["I BCA"], slots=slots or schedule_like_template())]})
     res = allocate(rq)
     data, rep = fill_template(TEMPLATE, rq, res.assignments, ExportOptions(**opts))
     wb = openpyxl.load_workbook(io.BytesIO(data))
@@ -144,7 +144,7 @@ def test_users_original_template_with_data_rows_works():
         pytest.skip("original upload not available")
     rq = demo_request().model_copy(update={
         "faculty": demo_request().faculty[:12],
-        "exams": [Exam(exam_id="X", name="X", year="I", slots=schedule_like_template())]})
+        "exams": [Exam(exam_id="X", name="X", classes=["I BCA"], slots=schedule_like_template())]})
     res = allocate(rq)
     data, rep = fill_template(original.read_bytes(), rq, res.assignments)
     ws = openpyxl.load_workbook(io.BytesIO(data))["Teaching"]

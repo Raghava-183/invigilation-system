@@ -17,7 +17,18 @@ async function call(path, body) {
   return res.json();
 }
 
-export const getDemo = () => call("/api/demo");
+export async function parse(timetable, faculty) {
+  const fd = new FormData();
+  fd.append("timetable", timetable);
+  fd.append("faculty", faculty);
+  const res = await fetch(BASE + "/api/parse", { method: "POST", body: fd });
+  if (!res.ok) {
+    let msg = `Could not read the files (${res.status})`;
+    try { const j = await res.json(); if (j.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  return res.json();
+}
 export const allocate = (req) => call("/api/allocate", req);
 export const validate = (req) => call("/api/validate", req);
 

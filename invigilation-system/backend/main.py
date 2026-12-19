@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from .demo import demo_request
 from .engine import AllocationRequest, AllocationResult, ValidateRequest, allocate, validate
+from .excel_in import ReadError, match_names, read_faculty_list, read_timetable
 from .excel_out import ExportOptions, TemplateError, fill_template
 
 DEFAULT_TEMPLATE = Path(__file__).parent / "excel_out" / "default_template.xlsx"
@@ -38,6 +39,44 @@ def health() -> dict:
 def demo() -> AllocationRequest:
     """Labelled demo data for trying the screens before real files arrive."""
     return demo_request()
+
+
+async def _read_upload(f: UploadFile, what: str) -> bytes:
+    raw = await f.read()
+    if len(raw) > MAX_TEMPLATE_BYTES:
+        raise HTTPException(413, f"{what} is larger than 4 MB")
+    if not raw.startswith(b"PK"):
+        raise HTTPException(422, f"{what} must be an .xlsx file (Excel 2007 or later)")
+    return raw
+
+
+@app.post("/api/parse")
+async def parse_files(timetable: UploadFile = File(...), faculty: UploadFile = File(...)) -> dict:
+    """Read the faculty list and the timetable workbook; match names."""
+    try:
+        rows, dept, fac_warn = read_faculty_list(await _read_upload(faculty, "Faculty list"))
+        tt = read_timetable(await _read_upload(timetable, "Timetable"))
+    except ReadError as e:
+        raise HTTPException(422, str(e)) from e
+    matches = match_names([r.name for r in rows], [b.name for b in tt.blocks])
+    return {
+        "department": dept,
+        "faculty": [
+            {"emp_code": r.emp_code, "name": r.name, "designation": r.designation, "contact": r.contact,
+             "is_dr": r.is_dr, "exempt": r.exempt,
+             "block": matches[i][0] if i in matches else None,
+             "score": matches[i][1] if i in matches else 0}
+            for i, r in enumerate(rows)
+        ],
+        "blocks": [
+            {"name": b.name, "sheet": b.sheet, "phone": b.phone,
+             "periods": [{"day": p.day, "start": p.start, "end": p.end, "classes": p.classes, "text": p.text}
+                         for p in b.periods]}
+            for b in tt.blocks
+        ],
+        "classes": tt.classes,
+        "warnings": fac_warn + tt.warnings,
+    }
 
 
 @app.post("/api/allocate", response_model=AllocationResult)

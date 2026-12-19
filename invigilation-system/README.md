@@ -1,78 +1,60 @@
-# Smart Invigilation Duty Allocation
+# Invigilation Duty Allocation (Computer Applications)
 
-Allocates exam invigilation duties to faculty of one department, based on
-their individual timetables.
+A one-page website. Each time:
 
-## Allocation rules (confirmed)
+1. **Upload** the timetable workbook (faculty-wise "Individual" sheet + class sheets),
+   the faculty list (Emp ID, Full Name, Designation, Mobile) and, optionally, the duty-list template.
+2. **Faculty**: check that each person is linked to their timetable block (names are matched
+   automatically), untick anyone not taking duties, set the number of duties for Dr. (default 2).
+3. **Exam**: exam name, venue, which classes are writing (I BCA, II BCA, ...), dates and slots
+   (default 2 morning + 2 afternoon slots), invigilators per slot.
+4. **Duties**: generated allocation, editable (add / remove / lock), then **Download Excel**
+   in the CA invigilation duty list format.
 
-1. Only faculty of the selected department. Exempted faculty never get automatic duties.
-2. While a year is writing its exam, **that year's classes are cancelled**, so the
-   teachers of that year are free and are chosen **first**.
-3. Other faculty are used only when more invigilators are still needed, and only when
-   their timetable is free for that slot.
-4. A class that still runs must leave a **30-minute gap** before and after the duty
-   (exactly 30 minutes is allowed).
-5. At most **one duty per session**: with 4 slots a day, one morning and one afternoon duty at most.
-6. Among people in the same group, the one with fewer duties so far (previous + current) is chosen first;
-   ties go to the lighter teaching load, then random.
-7. A missing or incomplete timetable is never treated as "free".
-8. If a slot can't be filled, the shortage is shown with the reason each person was rejected.
-   Invalid duties are never created to make up numbers.
+Nothing is stored: no login, no database.
 
-## Excel output
+## Allocation rules
 
-The download fills the prescribed sheet exactly: logo, title (date range refreshed), header rows
-(date / AM-PM / time / day per slot), one row per faculty with √ under each duty, footer
-timings, staff reporting time (30 min before), duty time and venue, and the count row.
-More faculty → rows added in the same style and the footer moves down. More slots → columns added
-in the same style. Fewer slots → spare columns hidden. A different template can be uploaded
-on the Allocation screen; the layout is detected from its 'SL. No.' header.
-The download is refused while any duty clashes, and the file is re-opened and checked before it is sent.
+- Periods of the classes that are writing are treated as cancelled during the exam sessions,
+  so their teachers are free. Every other period still runs.
+- A running period blocks a slot if it overlaps it or leaves less than 30 minutes before/after.
+- At most one duty per session per person (one morning + one afternoon a day).
+- Dr. faculty get their fixed number of duties first (default 2) and never more; everyone else
+  covers the rest of the requirement, fewest duties first. Teachers of the writing classes come
+  before others.
+- Faculty without a timetable get no duties unless marked "has no classes".
+- Shortages are shown with the reason for every person who was not available.
+
+## Timetable reading
+
+- Faculty blocks: a name, then a "Day / Hour" row with period times (08.15-09.00 ... 03.45-04.30;
+  01.30 etc. read as PM), then MON-SAT rows. BREAK / LUNCH columns are skipped; labs merged across
+  periods count for every period they cover.
+- Class of each cell: matched against the class sheet names (I BCA, II BCA, III BCA, I MCA, II MCA).
+  A cell without a class (e.g. "BDA") takes its class from the class sheet with the same subject at the
+  same day and time; if none is found it is kept as busy.
 
 ## Project layout
 
 ```
-backend/engine/   allocation engine (pure Python) – rules live in allocator.py
-backend/main.py   FastAPI app: /api/health, /api/demo, /api/allocate, /api/validate, /api/export
-backend/excel_out/ fills the prescribed duty-list template (default_template.xlsx = your I B.Tech sheet, emptied)
-backend/tables.py database tables (Postgres on Vercel, SQLite locally)
-api/index.py      Vercel entrypoint
-frontend/         React (Vite) web app
-tests/            automated tests for every rule
+backend/excel_in/   reads the faculty list and timetable
+backend/engine/     allocation rules (allocator.py)
+backend/excel_out/  fills the duty-list template (default_template.xlsx)
+backend/main.py     API: /api/parse, /api/allocate, /api/validate, /api/export
+frontend/           React website
+tests/              automated tests
 ```
 
-## Run on your laptop (Windows)
+## Run locally
 
-```bat
-:: backend
-python -m venv .venv
-.venv\Scripts\activate
+```bash
 pip install -r requirements.txt uvicorn pytest httpx
-uvicorn backend.main:app --reload --port 8000
-
-:: frontend (second terminal)
-cd frontend
-npm install
-npm run dev
+uvicorn backend.main:app --port 8000
+cd frontend && npm install && npm run dev     # http://localhost:5173
+pytest                                        # tests
 ```
-Open http://localhost:5173. Run tests with `pytest`.
 
-## Deploy to Vercel
+## Vercel
 
-1. Push this folder to a GitHub repository.
-2. On vercel.com → **Add New → Project** → import the repository. Keep the root directory
-   as the repository root. `vercel.json` already sets the build and the `/api` routing.
-3. **Storage → Marketplace → Neon (Postgres)** → connect it to the project. Vercel adds
-   `DATABASE_URL` automatically. (Not used by the screens yet. It will be needed once uploads are saved.)
-4. Deploy. Check `https://<your-app>.vercel.app/api/health` returns `{"status":"ok"}`.
-
-## Status
-
-| Phase | State |
-|---|---|
-| 1 Architecture & setup | Done |
-| 7 Allocation engine | Done, tested |
-| 8–9 Manual edits, lock, clash re-validation | Basic version done |
-| 3–5 Faculty / timetable / exemption Excel upload | Waiting for sample files |
-| 10 Fill prescribed output template | Done, tested (your I B.Tech duty-list sheet) |
-| 2 Login, 11 Reports & history, 13 Backup, 15 Desktop (Tauri) | Next |
+Import the repository, Application Preset **Other**, Root Directory = the folder containing
+`vercel.json`. No environment variables are needed.

@@ -4,14 +4,15 @@ Confirmed rules
 ---------------
 1. Only faculty of the selected department; exempted faculty never get
    automatic duties.
-2. While a year is writing its exam, that year's classes are cancelled.
-   A class of year Y on an exam date is treated as cancelled when it
-   overlaps any exam *session window* (first slot start -> last slot end)
-   of year Y on that date. Every other class still runs.
+2. While a class (e.g. "I BCA") is writing its exam, that class's periods
+   are cancelled. A period of class C on an exam date is treated as
+   cancelled when it overlaps any exam *session window* (first slot start
+   -> last slot end) of class C on that date. Every other period - including
+   periods with no class name - still runs.
 3. A running class blocks a slot if it overlaps it or leaves less than
    `gap_minutes` (default 30) before/after. Exactly 30 minutes is allowed.
-4. Faculty who teach the exam year are used first. Others are used only
-   when more invigilators are still needed.
+4. Faculty with a fixed number of duties (e.g. Dr. = 2) are given them
+   first and never more. Then faculty who teach a writing class, then others.
 5. At most `max_duties_per_session` (default 1) duty per session, so a
    4-slot day gives one morning + one afternoon duty at most. Duties must
    not overlap and also keep the 30-minute gap.
@@ -110,18 +111,19 @@ class _Context:
                 ref = _SlotRef(exam, s, _slot_key(exam.exam_id, s.slot_id))
                 self.slots[ref.key] = ref
 
-        # (date, year) -> list of (start, end) session windows
+        # (date, class, session) -> session window; then (date, class) -> windows
         windows: dict[tuple[dt.date, str, str], list[int]] = {}
         for ref in self.slots.values():
-            k = (ref.slot.date, ref.exam.year, _norm(ref.slot.session))
-            if k in windows:
-                windows[k][0] = min(windows[k][0], ref.start)
-                windows[k][1] = max(windows[k][1], ref.end)
-            else:
-                windows[k] = [ref.start, ref.end]
+            for cname in ref.exam.classes:
+                k = (ref.slot.date, cname, _norm(ref.slot.session))
+                if k in windows:
+                    windows[k][0] = min(windows[k][0], ref.start)
+                    windows[k][1] = max(windows[k][1], ref.end)
+                else:
+                    windows[k] = [ref.start, ref.end]
         self.exam_windows: dict[tuple[dt.date, str], list[tuple[int, int]]] = defaultdict(list)
-        for (d, year, _), (a, b) in windows.items():
-            self.exam_windows[(d, year)].append((a, b))
+        for (d, cname, _), (a, b) in windows.items():
+            self.exam_windows[(d, cname)].append((a, b))
 
         other = [f for f in req.faculty if _norm(f.department) != self.dept]
         if other:
@@ -133,8 +135,8 @@ class _Context:
     def in_department(self, f: Faculty) -> bool:
         return _norm(f.department) == self.dept
 
-    def years_taught(self, emp: str) -> list[str]:
-        return sorted({p.year for p in self.periods.get(emp, [])})
+    def classes_taught(self, emp: str) -> list[str]:
+        return sorted({p.class_name for p in self.periods.get(emp, []) if p.class_name})
 
     def weekly_periods(self, emp: str) -> int:
         return len(self.periods.get(emp, []))
@@ -148,7 +150,9 @@ class _Context:
 
     def class_cancelled(self, p: ClassPeriod, day: dt.date) -> bool:
         a, b = to_minutes(p.start), to_minutes(p.end)
-        return any(a < we and ws < b for ws, we in self.exam_windows.get((day, p.year), []))
+        if not p.class_name:
+            return False
+        return any(a < we and ws < b for ws, we in self.exam_windows.get((day, p.class_name), []))
 
     def _gap_problem(self, a1: int, b1: int, a2: int, b2: int) -> str | None:
         """None if fine, else 'overlap' or 'gap:<minutes>'."""
@@ -190,7 +194,7 @@ class _Context:
             prob = self._gap_problem(to_minutes(p.start), to_minutes(p.end), ref.start, ref.end)
             if prob is None:
                 continue
-            what = f"{p.year} yr {p.section} {p.subject}".replace("  ", " ").strip()
+            what = " ".join(x for x in (p.class_name or "class not stated", p.section, p.subject) if x)
             when = f"{p.start}-{p.end}"
             if prob == "overlap":
                 errors.append(f"Has class ({what}) {when}")
@@ -218,6 +222,15 @@ class _Context:
                 )
         if same_session >= self.max_per_session:
             errors.append(f"Already has a duty in the {ref.slot.session} session")
+
+        if f.fixed_duties is not None:
+            # When re-checking a whole list, only earlier duties count, so the
+            # warning lands on the duty that went over the limit.
+            total = sum(1 for d in duties.get(f.emp_code, [])
+                        if d.slot_key != ref.key and (skip_uid is None or d.uid < skip_uid))
+            if total >= f.fixed_duties:
+                (warnings if manual else errors).append(
+                    f"Already has {total} duties (limit {f.fixed_duties})")
 
         return errors, warnings
 
@@ -308,9 +321,10 @@ def allocate(req: AllocationRequest) -> AllocationResult:
         ]
 
         def priority(f: Faculty) -> tuple:
-            tier = 0 if ref.exam.year in ctx.years_taught(f.emp_code) else 1
+            quota = 0 if f.fixed_duties is not None and current[f.emp_code] < f.fixed_duties else 1
+            tier = 0 if set(ref.exam.classes) & set(ctx.classes_taught(f.emp_code)) else 1
             total = f.previous_duties + current[f.emp_code]
-            return (tier, total, current[f.emp_code], ctx.weekly_periods(f.emp_code), rng.random())
+            return (quota, tier, total, current[f.emp_code], ctx.weekly_periods(f.emp_code), rng.random())
 
         eligible.sort(key=priority)
 
@@ -389,7 +403,7 @@ def validate(req: AllocationRequest, assignments: list[Assignment]) -> Allocatio
 def _slot_result(ref, filled, shortage, assigned, rejected, alternates) -> SlotResult:
     s = ref.slot
     return SlotResult(
-        exam_id=ref.exam.exam_id, exam_name=ref.exam.name, year=ref.exam.year,
+        exam_id=ref.exam.exam_id, exam_name=ref.exam.name, classes=list(ref.exam.classes),
         slot_id=s.slot_id, date=s.date, session=s.session, name=s.name,
         start=s.start, end=s.end, venue=s.venue, required=dict(s.requirements),
         filled={r: filled.get(r, 0) for r in s.requirements}, shortage=shortage,
@@ -400,20 +414,17 @@ def _slot_result(ref, filled, shortage, assigned, rejected, alternates) -> SlotR
 def _finish(ctx, assignments, slot_results, issues, current) -> AllocationResult:
     stats = [
         FacultyStat(
-            emp_code=f.emp_code, name=f.name, teaches_years=ctx.years_taught(f.emp_code),
+            emp_code=f.emp_code, name=f.name, teaches_classes=ctx.classes_taught(f.emp_code),
             weekly_periods=ctx.weekly_periods(f.emp_code), previous_duties=f.previous_duties,
-            current_duties=current.get(f.emp_code, 0), exempt=f.exempt,
+            current_duties=current.get(f.emp_code, 0), fixed_duties=f.fixed_duties, exempt=f.exempt,
             timetable_status=ctx.timetable_status(f),
         )
         for f in ctx.req.faculty if ctx.in_department(f)
     ]
-    missing = [s.emp_code for s in stats if s.timetable_status != "ok"]
+    missing = [s.name for s in stats if s.timetable_status != "ok" and not s.exempt]
     warnings = list(ctx.warnings)
     if missing:
-        warnings.append(
-            f"{len(missing)} faculty have missing/incomplete timetables and were not assigned: "
-            + ", ".join(missing)
-        )
+        warnings.append("Not given duties because no timetable is linked: " + ", ".join(missing))
     total_req = sum(sum(s.required.values()) for s in slot_results)
     total_short = sum(s.shortage for s in slot_results)
     return AllocationResult(

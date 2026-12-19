@@ -9,11 +9,12 @@ from .models import (
     Faculty,
     Slot,
     ValidateRequest,
+    normalize_class,
     normalize_year,
 )
 
 __all__ = [
     "allocate", "validate", "AllocationRequest", "AllocationResult", "Assignment",
     "ClassPeriod", "Exam", "ExistingDuty", "Faculty", "Slot", "ValidateRequest",
-    "normalize_year",
+    "normalize_class", "normalize_year",
 ]

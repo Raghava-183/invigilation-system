@@ -22,13 +22,13 @@ def demo_request() -> AllocationRequest:
         ))
         if i == 26:  # timetable not uploaded -> must be flagged, not assumed free
             continue
-        years = ["I"] if i <= 9 else rnd.sample(["II", "III", "IV"], 2)
+        years = ["I BCA"] if i <= 9 else rnd.sample(["II BCA", "III BCA", "I MCA"], 2)
         if 10 <= i <= 13:
-            years = ["I", "II"]
+            years = ["I BCA", "II BCA"]
         for day in DAYS:
             for start, end in rnd.sample(PERIODS, 3):
                 timetable.append(ClassPeriod(
-                    emp_code=code, day=day, start=start, end=end, year=rnd.choice(years),
+                    emp_code=code, day=day, start=start, end=end, class_name=rnd.choice(years),
                     section=rnd.choice("ABC"), subject=rnd.choice(["DS", "OOP", "DBMS", "M-II", "PPS"]),
                 ))
     faculty.append(Faculty(emp_code="ECE001", name="Demo ECE Faculty", department="ECE"))
@@ -45,7 +45,7 @@ def demo_request() -> AllocationRequest:
                  start="15:00", end="16:00", requirements={"Invigilator": n}, venue="Block B"),
         ]
 
-    exam = Exam(exam_id="FA4-I", name="I B.Tech FA-4", year="I", department="CSE",
+    exam = Exam(exam_id="FA4-I", name="I BCA FA-4", classes=["I BCA"], department="CSE",
                 slots=day_slots(dt.date(2027, 1, 11), "D1", 6) + day_slots(dt.date(2027, 1, 12), "D2", 6))
     return AllocationRequest(department="CSE", faculty=faculty, timetable=timetable,
                              exams=[exam], seed=42)

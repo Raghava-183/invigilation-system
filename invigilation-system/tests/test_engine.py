@@ -17,7 +17,7 @@ def fac(code, dept="CSE", **kw):
 
 
 def cls(code, start, end, year="II", day="MON", section="A", subject="DS"):
-    return ClassPeriod(emp_code=code, day=day, start=start, end=end, year=year,
+    return ClassPeriod(emp_code=code, day=day, start=start, end=end, class_name=year,
                        section=section, subject=subject)
 
 
@@ -41,7 +41,7 @@ def four_slot_day(date=MON, n=1, prefix=""):
 
 
 def req(faculty, timetable, slots, year="I", **kw):
-    exams = kw.pop("exams", None) or [Exam(exam_id="FA4", name="FA-4", year=year, slots=slots)]
+    exams = kw.pop("exams", None) or [Exam(exam_id="FA4", name="FA-4", classes=[year], slots=slots)]
     return AllocationRequest(department="CSE", faculty=faculty, timetable=timetable,
                              exams=exams, seed=1, **kw)
 
@@ -155,8 +155,8 @@ def test_others_used_when_year_faculty_insufficient():
 def test_overlapping_exams_no_double_booking():
     faculty = [fac("A"), fac("B")]
     exams = [
-        Exam(exam_id="E1", name="I FA-4", year="I", slots=[slot("X", "09:30", "10:30")]),
-        Exam(exam_id="E2", name="II Mid", year="II", slots=[slot("Y", "10:00", "11:00")]),
+        Exam(exam_id="E1", name="I FA-4", classes=["I"], slots=[slot("X", "09:30", "10:30")]),
+        Exam(exam_id="E2", name="II Mid", classes=["II"], slots=[slot("Y", "10:00", "11:00")]),
     ]
     r = allocate(req(faculty, [free("A"), free("B")], [], exams=exams))
     assert len(r.assignments) == 2
@@ -165,8 +165,8 @@ def test_overlapping_exams_no_double_booking():
 
 def test_two_exams_cancel_both_years():
     exams = [
-        Exam(exam_id="E1", name="I FA-4", year="I", slots=[slot("X", "09:30", "10:30")]),
-        Exam(exam_id="E2", name="II Mid", year="II",
+        Exam(exam_id="E1", name="I FA-4", classes=["I"], slots=[slot("X", "09:30", "10:30")]),
+        Exam(exam_id="E2", name="II Mid", classes=["II"],
              slots=[slot("Y", "13:30", "14:30", session="Afternoon")]),
     ]
     # A teaches II yr at 09:30 (cancelled? no – II yr exam is only in the afternoon)
@@ -332,3 +332,78 @@ def test_offered_alternates_never_clash():
         for code in s.alternates:
             extra = Assignment(exam_id=s.exam_id, slot_id=s.slot_id, emp_code=code, source="manual")
             assert validate(rq, r.assignments + [extra]).valid, (s.slot_id, code)
+
+
+# ---------- class-name rules (I BCA, II BCA, I MCA ...) ----------
+
+def test_only_the_writing_class_is_cancelled():
+    # I BCA writes; an I MCA class at the same time still runs.
+    faculty = [fac("A"), fac("B")]
+    tt = [cls("A", "09:00", "09:45", year="I BCA"), cls("B", "09:00", "09:45", year="I MCA")]
+    r = allocate(req(faculty, tt, [slot("S1", "09:00", "10:00", n=2)], year="I BCA"))
+    assert assigned(r) == {"A"}
+    assert "I MCA" in reasons(r, "S1", "B")
+
+
+def test_several_classes_writing_together():
+    faculty = [fac("A"), fac("B")]
+    tt = [cls("A", "09:00", "09:45", year="I BCA"), cls("B", "09:00", "09:45", year="I MCA")]
+    exams = [Exam(exam_id="E", name="CA", classes=["I BCA", "I MCA"], slots=[slot("S1", "09:00", "10:00", n=2)])]
+    r = allocate(req(faculty, tt, [], exams=exams))
+    assert assigned(r) == {"A", "B"}
+
+
+def test_period_without_class_name_is_never_cancelled():
+    r = allocate(req([fac("A")], [cls("A", "09:00", "09:45", year="")], [slot("S1", "09:00", "10:00")],
+                     year="I BCA"))
+    assert assigned(r) == set()
+    assert "class not stated" in reasons(r, "S1", "A")
+
+
+def test_shared_period_needs_all_its_classes_writing():
+    # "III BCA PROJECT WORK / I MCA OOP Lab": two rows, only III BCA writes -> still busy
+    tt = [cls("A", "13:30", "15:10", year="III BCA"), cls("A", "13:30", "15:10", year="I MCA")]
+    r = allocate(req([fac("A")], tt, [slot("S1", "13:30", "14:30", session="Afternoon")], year="III BCA"))
+    assert assigned(r) == set()
+
+
+def test_class_names_normalised():
+    p = cls("A", "09:00", "09:45", year="  i   bca ")
+    assert p.class_name == "I BCA"
+    assert Exam(exam_id="x", name="x", classes=["i bca"], slots=[]).classes == ["I BCA"]
+
+
+# ---------- Dr. = fixed number of duties ----------
+
+def test_dr_gets_fixed_two_first_and_never_more():
+    faculty = [fac("DR", fixed_duties=2), fac("M1"), fac("M2")]
+    slots = four_slot_day(MON, n=1, prefix="M") + four_slot_day(TUE, n=1, prefix="T")
+    r = allocate(req(faculty, [free(c) for c in ("DR", "M1", "M2")], slots))
+    counts = {s.emp_code: s.current_duties for s in r.faculty}
+    assert counts["DR"] == 2
+    assert counts["M1"] + counts["M2"] == 6
+    assert r.total_shortage == 0
+
+
+def test_dr_limit_leaves_shortage_rather_than_breaking_it():
+    r = allocate(req([fac("DR", fixed_duties=2)], [free("DR")],
+                     four_slot_day(MON, prefix="M") + four_slot_day(TUE, prefix="T")))
+    assert len(r.assignments) == 2 and r.total_shortage == 6
+    assert any("limit 2" in x.reasons[0] for s in r.slots for x in s.rejected if "limit" in x.reasons[0])
+
+
+def test_dr_given_before_exam_class_teachers():
+    faculty = [fac("DR", fixed_duties=2), fac("M")]
+    tt = [free("DR"), cls("M", "09:00", "09:50", year="I", day="SAT")]
+    r = allocate(req(faculty, tt, [slot("S1", "09:30", "10:30")], year="I"))
+    assert assigned(r) == {"DR"}
+
+
+def test_manual_extra_duty_for_dr_is_warning():
+    faculty = [fac("DR", fixed_duties=1)]
+    rq = req(faculty, [free("DR")], [slot("S1", "09:30", "10:30"),
+                                     slot("S3", "13:30", "14:30", session="Afternoon")])
+    res = validate(rq, [Assignment(exam_id="FA4", slot_id="S1", emp_code="DR"),
+                        Assignment(exam_id="FA4", slot_id="S3", emp_code="DR", source="manual")])
+    assert res.valid
+    assert any("limit 1" in w for i in res.issues for w in i.warnings)

@@ -33,6 +33,11 @@ def normalize_year(value: str) -> str:
     return text
 
 
+def normalize_class(value: str) -> str:
+    """'i  bca' -> 'I BCA'. Class names are matched exactly after this."""
+    return " ".join(str(value).upper().split())
+
+
 def to_minutes(value: str) -> int:
     """'09:30' -> 570. Accepts 'H:MM', 'HH:MM', optional AM/PM."""
     text = str(value).strip().upper().replace(".", ":")
@@ -65,6 +70,9 @@ class Faculty(BaseModel):
     contact: str = ""
     exempt: bool = False
     previous_duties: int = 0
+    # e.g. 2 for "Dr." faculty: they get up to this many duties and are given
+    # them before others; None = no fixed number (based on requirement).
+    fixed_duties: int | None = None
     # None = decide from data (no timetable rows -> cannot confirm free).
     # True = verified (even with zero classes). False = flagged incomplete.
     timetable_verified: bool | None = None
@@ -83,7 +91,7 @@ class ClassPeriod(BaseModel):
     day: str
     start: str
     end: str
-    year: str
+    class_name: str = ""   # "" = class not stated -> never treated as cancelled
     section: str = ""
     subject: str = ""
     room: str = ""
@@ -101,10 +109,10 @@ class ClassPeriod(BaseModel):
     def _time(cls, v: str) -> str:
         return _norm_time(v)
 
-    @field_validator("year")
+    @field_validator("class_name")
     @classmethod
-    def _year(cls, v: str) -> str:
-        return normalize_year(v)
+    def _cls(cls, v: str) -> str:
+        return normalize_class(v)
 
     @model_validator(mode="after")
     def _order(self) -> "ClassPeriod":
@@ -146,14 +154,14 @@ class Slot(BaseModel):
 class Exam(BaseModel):
     exam_id: str
     name: str
-    year: str
+    classes: list[str]     # classes writing this exam, e.g. ["I BCA"]
     department: str = ""
     slots: list[Slot]
 
-    @field_validator("year")
+    @field_validator("classes")
     @classmethod
-    def _year(cls, v: str) -> str:
-        return normalize_year(v)
+    def _classes(cls, v: list[str]) -> list[str]:
+        return [normalize_class(c) for c in v if str(c).strip()]
 
     @model_validator(mode="after")
     def _unique_slots(self) -> "Exam":
@@ -214,7 +222,7 @@ class Rejection(BaseModel):
 class SlotResult(BaseModel):
     exam_id: str
     exam_name: str
-    year: str
+    classes: list[str]
     slot_id: str
     date: dt.date
     session: str
@@ -233,10 +241,11 @@ class SlotResult(BaseModel):
 class FacultyStat(BaseModel):
     emp_code: str
     name: str
-    teaches_years: list[str]
+    teaches_classes: list[str]
     weekly_periods: int
     previous_duties: int
     current_duties: int
+    fixed_duties: int | None
     exempt: bool
     timetable_status: Literal["ok", "missing", "incomplete"]
 

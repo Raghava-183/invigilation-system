@@ -1,8 +1,4 @@
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect
-
-from backend.db import Base
-from backend import tables  # noqa: F401  (registers tables)
 from api.index import app
 
 client = TestClient(app)
@@ -32,13 +28,6 @@ def test_bad_time_gives_clear_error():
     res = client.post("/api/allocate", json=demo)
     assert res.status_code == 422
     assert "Invalid time" in res.text
-
-
-def test_tables_create_on_sqlite():
-    eng = create_engine("sqlite://")
-    Base.metadata.create_all(eng)
-    names = set(inspect(eng).get_table_names())
-    assert {"faculty", "faculty_timetables", "exam_slots", "duty_allocations", "audit_logs"} <= names
 
 
 def _export_payload():
@@ -87,4 +76,21 @@ def test_export_rejects_non_excel_template():
     demo, res = _export_payload()
     r = client.post("/api/export", data={"payload": json.dumps({**demo, "assignments": res["assignments"]})},
                     files={"template": ("t.xlsx", b"not excel")})
+    assert r.status_code == 422
+
+
+def test_parse_endpoint_with_files():
+    from tests.test_readers import faculty_book, timetable_book
+    r = client.post("/api/parse", files={"timetable": ("tt.xlsx", timetable_book()),
+                                         "faculty": ("f.xlsx", faculty_book())})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["department"] == "Computer Applications"
+    assert body["classes"] == ["I BCA", "III BCA"]
+    assert [f["block"] for f in body["faculty"]] == [0, 1, None]
+    assert body["faculty"][0]["is_dr"] is True
+
+
+def test_parse_rejects_non_excel():
+    r = client.post("/api/parse", files={"timetable": ("tt.xlsx", b"hello"), "faculty": ("f.xlsx", b"x")})
     assert r.status_code == 422
